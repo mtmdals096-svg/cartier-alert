@@ -2,9 +2,8 @@ name: Cartier Stock Check
 
 on:
   schedule:
-    # 10분마다 자동 실행 (5분 간격을 원하면 */10 을 */5 로 변경)
     - cron: '*/10 * * * *'
-  workflow_dispatch: # 수동 테스트 버튼 활성화
+  workflow_dispatch:
 
 jobs:
   check:
@@ -18,13 +17,15 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: 브라우저 환경 설치
+      - name: 가상 디스플레이 및 Chrome 환경 설치
         run: |
-          pip install playwright requests
-          playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          pip install patchright requests
+          patchright install --with-deps chrome
 
       - name: 재고 확인 실행
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-        run: python check_stock.py
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" python check_stock.py
