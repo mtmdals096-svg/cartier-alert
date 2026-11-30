@@ -242,4 +242,15 @@ def main() -> None:
                 if elapsed >= 70 * 60:
                     break
 
-                wait_sec = random.uniform(CHECK
+                wait_sec = random.uniform(CHECK_MIN_SEC, CHECK_MAX_SEC)
+                next_kst = datetime.now(KST) + timedelta(seconds=wait_sec)
+                if next_kst.hour >= END_HOUR_KST:
+                    print("다음 확인 시각이 오후 5시 이후이므로 종료합니다.", flush=True)
+                    break
+                time.sleep(wait_sec)
+        finally:
+            context.close()
+
+
+if __name__ == "__main__":
+    main()
