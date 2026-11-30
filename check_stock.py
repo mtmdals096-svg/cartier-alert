@@ -34,12 +34,24 @@ def send_telegram(message: str) -> None:
     res.raise_for_status()
 
 
-def is_really_visible(locator) -> bool:
+def is_truly_visible(locator) -> bool:
+    """DOM에 숨겨지거나 투명 처리된 가짜 버튼을 걸러내고 실제 화면에 보이는 요소만 True 반환"""
     try:
         if not locator.is_visible():
             return False
         box = locator.bounding_box()
-        return box is not None and box["width"] > 10 and box["height"] > 10
+        if not box or box["width"] <= 10 or box["height"] <= 10:
+            return False
+        return bool(
+            locator.evaluate(
+                """el => {
+                    const s = window.getComputedStyle(el);
+                    return s.display !== 'none'
+                        && s.visibility !== 'hidden'
+                        && parseFloat(s.opacity) > 0.1;
+                }"""
+            )
+        )
     except Exception:
         return False
 
@@ -75,53 +87,67 @@ def check_stock() -> tuple[bool | None, str]:
 
             page.wait_for_timeout(5000)
 
-            # 1) 쿠키 동의 팝업 닫기
+            # 쿠키 동의 팝업 닫기
             cookie_btn = page.locator("#onetrust-accept-btn-handler")
             if cookie_btn.count() > 0 and cookie_btn.first.is_visible():
                 cookie_btn.first.click()
                 page.wait_for_timeout(1000)
 
-            # 2) 국가 변경 팝업 닫기
+            # 국가 변경 팝업 닫기
             stay_btn = page.get_by_text("현재 사이트로 계속하기")
             if stay_btn.count() > 0 and stay_btn.first.is_visible():
                 stay_btn.first.click()
                 page.wait_for_timeout(1500)
 
-            # 3) 실제 까르띠에 한국 상품 페이지가 맞는지 확인 (리다이렉트/보안화면 필터링)
+            # 상품 페이지 정상 로드 확인
             body_text = page.locator("body").inner_text()
             if "다무르" not in body_text and "B6037200" not in body_text:
                 return None, f"상품 페이지 미로드 (현재 제목: {page.title()})"
 
-            # 4) 품절 문구가 하나라도 화면에 실제로 보이면 무조건 품절 판정
+            # 1) 품절 표시 요소 확인 ('상담원 연결' 최우선 체크)
             sold_out_keywords = [
+                "상담원 연결",
                 "현재 온라인 구매 불가",
                 "재입고알림 신청하기",
                 "재입고 알림 신청하기",
-                "재입고알림",
             ]
+            visible_sold_out = []
             for kw in sold_out_keywords:
-                loc = page.get_by_text(kw)
+                loc = page.get_by_text(kw, exact=False)
                 for i in range(loc.count()):
-                    if is_really_visible(loc.nth(i)):
-                        return False, f"품절 문구 확인됨 ({kw})"
+                    if is_truly_visible(loc.nth(i)):
+                        visible_sold_out.append(kw)
+                        break
 
-            # 5) '쇼핑백에 추가하기' 버튼이 실제 크기·활성 상태로 존재하는지 엄격 확인
-            add_btns = page.locator("button:has-text('쇼핑백에 추가하기')")
-            for i in range(add_btns.count()):
-                btn = add_btns.nth(i)
-                if not is_really_visible(btn) or not btn.is_enabled():
-                    continue
-                cls = (btn.get_attribute("class") or "").lower()
-                aria_disabled = (btn.get_attribute("aria-disabled") or "").lower()
-                if (
-                    aria_disabled != "true"
-                    and "disabled" not in cls
-                    and "hidden" not in cls
-                    and "d-none" not in cls
-                ):
-                    return True, "쇼핑백에 추가하기 버튼 실제 활성화 확인"
+            # 2) 실제 클릭 가능한 '쇼핑백에 추가하기' / '쇼핑백 담기' 버튼 확인
+            buy_keywords = ["쇼핑백에 추가하기", "쇼핑백 담기"]
+            visible_buy = []
+            for kw in buy_keywords:
+                btns = page.locator(f"button:has-text('{kw}'), a:has-text('{kw}')")
+                for i in range(btns.count()):
+                    btn = btns.nth(i)
+                    if not is_truly_visible(btn) or not btn.is_enabled():
+                        continue
+                    cls = (btn.get_attribute("class") or "").lower()
+                    aria_disabled = (btn.get_attribute("aria-disabled") or "").lower()
+                    if (
+                        aria_disabled != "true"
+                        and "disabled" not in cls
+                        and "hidden" not in cls
+                        and "d-none" not in cls
+                    ):
+                        visible_buy.append(kw)
+                        break
 
-            return False, "구매 버튼 미노출 (품절 상태)"
+            # 최종 판정: '상담원 연결' 등 품절 표시가 없고, 쇼핑백 버튼이 실제로 보일 때만 재고 있음
+            if visible_sold_out:
+                return False, f"품절 상태 확인됨 (표시된 문구: {', '.join(visible_sold_out)})"
+
+            if visible_buy:
+                return True, f"구매 버튼 활성화됨 ({', '.join(visible_buy)})"
+
+            return False, "구매 버튼 미노출 (품절 추정)"
+
         except Exception as e:
             return None, f"페이지 확인 오류: {e}"
         finally:
