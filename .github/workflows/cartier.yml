@@ -16,19 +16,18 @@ jobs:
     timeout-minutes: 80
     steps:
       - name: 코드 불러오기
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 파이썬 설치
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
-      - name: 가상 디스플레이 및 Chrome 환경 설치
+      - name: 실행 환경 준비 (기본 설치된 Chrome 재사용)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb
           pip install patchright requests
-          patchright install --with-deps chrome
+          which google-chrome || patchright install --with-deps chrome
+          which xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
 
       - name: 평일 오후 1시~5시 3분 단위 감시 실행
         env:
