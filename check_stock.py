@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import requests
@@ -35,9 +34,18 @@ def send_telegram(message: str) -> None:
     res.raise_for_status()
 
 
+def is_really_visible(locator) -> bool:
+    try:
+        if not locator.is_visible():
+            return False
+        box = locator.bounding_box()
+        return box is not None and box["width"] > 10 and box["height"] > 10
+    except Exception:
+        return False
+
+
 def check_stock() -> tuple[bool | None, str]:
     with sync_playwright() as p:
-        # 실제 Chrome + 화면 표시 모드(headless=False)로 자동화 탐지 회피
         context = p.chromium.launch_persistent_context(
             user_data_dir="/tmp/cartier_profile",
             channel="chrome",
@@ -49,14 +57,12 @@ def check_stock() -> tuple[bool | None, str]:
         page = context.pages[0] if context.pages else context.new_page()
 
         try:
-            # 1) 메인 페이지를 먼저 방문해 정상 보안 쿠키 발급 유도
             try:
                 page.goto(HOME_URL, wait_until="domcontentloaded", timeout=25000)
                 page.wait_for_timeout(3000)
             except Exception:
                 pass
 
-            # 2) 실제 상품 페이지로 이동
             response = page.goto(
                 PRODUCT_URL,
                 wait_until="domcontentloaded",
@@ -69,47 +75,51 @@ def check_stock() -> tuple[bool | None, str]:
 
             page.wait_for_timeout(5000)
 
+            # 1) 쿠키 동의 팝업 닫기
+            cookie_btn = page.locator("#onetrust-accept-btn-handler")
+            if cookie_btn.count() > 0 and cookie_btn.first.is_visible():
+                cookie_btn.first.click()
+                page.wait_for_timeout(1000)
+
+            # 2) 국가 변경 팝업 닫기
             stay_btn = page.get_by_text("현재 사이트로 계속하기")
             if stay_btn.count() > 0 and stay_btn.first.is_visible():
                 stay_btn.first.click()
                 page.wait_for_timeout(1500)
 
-            add_to_bag = page.locator("button:has-text('쇼핑백에 추가하기')")
-            add_visible = any(
-                add_to_bag.nth(i).is_visible() and add_to_bag.nth(i).is_enabled()
-                for i in range(add_to_bag.count())
-            )
+            # 3) 실제 까르띠에 한국 상품 페이지가 맞는지 확인 (리다이렉트/보안화면 필터링)
+            body_text = page.locator("body").inner_text()
+            if "다무르" not in body_text and "B6037200" not in body_text:
+                return None, f"상품 페이지 미로드 (현재 제목: {page.title()})"
 
-            sold_out_visible = False
-            for txt in ["현재 온라인 구매 불가", "재입고알림 신청하기"]:
-                loc = page.get_by_text(txt)
-                if any(loc.nth(i).is_visible() for i in range(loc.count())):
-                    sold_out_visible = True
-                    break
+            # 4) 품절 문구가 하나라도 화면에 실제로 보이면 무조건 품절 판정
+            sold_out_keywords = [
+                "현재 온라인 구매 불가",
+                "재입고알림 신청하기",
+                "재입고 알림 신청하기",
+                "재입고알림",
+            ]
+            for kw in sold_out_keywords:
+                loc = page.get_by_text(kw)
+                for i in range(loc.count()):
+                    if is_really_visible(loc.nth(i)):
+                        return False, f"품절 문구 확인됨 ({kw})"
 
-            ld_in_stock = None
-            scripts = page.locator("script[type='application/ld+json']")
-            for i in range(scripts.count()):
-                try:
-                    data = json.loads(scripts.nth(i).inner_text())
-                    items = data if isinstance(data, list) else [data]
-                    for item in items:
-                        offers = item.get("offers")
-                        if isinstance(offers, dict):
-                            avail = str(offers.get("availability", ""))
-                            if "InStock" in avail:
-                                ld_in_stock = True
-                            elif "OutOfStock" in avail:
-                                ld_in_stock = False
-                except Exception:
+            # 5) '쇼핑백에 추가하기' 버튼이 실제 크기·활성 상태로 존재하는지 엄격 확인
+            add_btns = page.locator("button:has-text('쇼핑백에 추가하기')")
+            for i in range(add_btns.count()):
+                btn = add_btns.nth(i)
+                if not is_really_visible(btn) or not btn.is_enabled():
                     continue
-
-            if add_visible and not sold_out_visible:
-                return True, "쇼핑백에 추가하기 버튼 활성화됨"
-            if sold_out_visible:
-                return False, "현재 온라인 구매 불가 / 재입고알림 표시됨"
-            if ld_in_stock is True:
-                return True, "구조화 데이터(InStock) 감지"
+                cls = (btn.get_attribute("class") or "").lower()
+                aria_disabled = (btn.get_attribute("aria-disabled") or "").lower()
+                if (
+                    aria_disabled != "true"
+                    and "disabled" not in cls
+                    and "hidden" not in cls
+                    and "d-none" not in cls
+                ):
+                    return True, "쇼핑백에 추가하기 버튼 실제 활성화 확인"
 
             return False, "구매 버튼 미노출 (품절 상태)"
         except Exception as e:
@@ -133,10 +143,10 @@ def main() -> None:
         status_msg = (
             "정상 작동 중 (현재는 품절 상태)"
             if in_stock is False
-            else "접속 차단 또는 오류 발생"
+            else "접속 오류 또는 리다이렉트"
         )
         send_telegram(
-            f"🧪 [우회 테스트 완료]\n\n"
+            f"🧪 [테스트 실행 완료]\n\n"
             f"결과: {status_msg}\n"
             f"상세: {detail}"
         )
