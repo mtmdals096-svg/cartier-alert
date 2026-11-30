@@ -2,8 +2,8 @@ name: Cartier Stock Check
 
 on:
   schedule:
-    # UTC 03:55, 04:55, 05:55, 06:55 = 한국 시간(KST) 12:55, 13:55, 14:55, 15:55
-    - cron: '55 3,4,5,6 * * *'
+    # UTC 03:55~06:55 (월~금) = 한국 시간(KST) 평일 12:55, 13:55, 14:55, 15:55
+    - cron: '55 3,4,5,6 * * 1-5'
   workflow_dispatch:
 
 concurrency:
@@ -30,7 +30,7 @@ jobs:
           pip install patchright requests
           patchright install --with-deps chrome
 
-      - name: 오후 1시~5시 3분 단위 감시 실행
+      - name: 평일 오후 1시~5시 3분 단위 감시 실행
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
