@@ -27,7 +27,6 @@ PRODUCT_URL = (
     "%EB%AA%A8%EB%8D%B8-CRB6037200.html"
 )
 
-# 약 3분 간격 (봇 탐지 완화를 위해 170~190초 미세 랜덤 적용)
 CHECK_MIN_SEC = 170
 CHECK_MAX_SEC = 190
 END_HOUR_KST = 17  # 오후 5시 정각 종료
@@ -35,11 +34,17 @@ END_HOUR_KST = 17  # 오후 5시 정각 종료
 
 def send_telegram(message: str) -> None:
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    res = requests.post(
-        url,
-        json={"chat_id": CHAT_ID, "text": message, "disable_web_page_preview": False},
-        timeout=15,
-    )
+    payload = {
+        "chat_id": CHAT_ID,
+        "text": message,
+        "disable_web_page_preview": False,
+        "reply_markup": {
+            "inline_keyboard": [
+                [{"text": "🛒 까르띠에 상품 페이지 바로 열기", "url": PRODUCT_URL}]
+            ]
+        },
+    }
+    res = requests.post(url, json=payload, timeout=15)
     res.raise_for_status()
 
 
@@ -152,7 +157,6 @@ def main() -> None:
     start_time = time.time()
     now_kst = datetime.now(KST)
 
-    # 자동 스케줄이 오후 5시 이후로 지연 시작된 경우 즉시 종료 (수동 테스트는 시간 무관 실행)
     if not IS_MANUAL_RUN and now_kst.hour >= END_HOUR_KST:
         print(f"[{now_kst.strftime('%H:%M:%S')} KST] 오후 5시 이후이므로 종료합니다.", flush=True)
         return
@@ -193,8 +197,8 @@ def main() -> None:
                             f"🚨 [까르띠에 재입고 감지!]\n\n"
                             f"제품: {PRODUCT_NAME}\n"
                             f"상태: {detail}\n"
-                            f"확인 시각: {now_str}\n"
-                            f"바로 구매하기: {PRODUCT_URL}"
+                            f"확인 시각: {now_str} KST\n"
+                            f"링크: {PRODUCT_URL}"
                         )
                         alerted = True
                 elif in_stock is False:
@@ -203,7 +207,6 @@ def main() -> None:
                 else:
                     consecutive_errors += 1
 
-                # 수동 테스트(Run workflow)는 시간대와 상관없이 1회만 확인 후 결과 전송
                 if IS_MANUAL_RUN:
                     if in_stock is not True:
                         status_msg = (
@@ -213,9 +216,11 @@ def main() -> None:
                         )
                         send_telegram(
                             f"🧪 [수동 테스트 완료]\n\n"
+                            f"제품: {PRODUCT_NAME}\n"
                             f"결과: {status_msg}\n"
                             f"상세: {detail}\n"
-                            f"시각: {now_str} KST"
+                            f"시각: {now_str} KST\n"
+                            f"링크: {PRODUCT_URL}"
                         )
                     break
 
@@ -226,29 +231,15 @@ def main() -> None:
                 elapsed = time.time() - start_time
                 now_kst = datetime.now(KST)
 
-                # 오후 5시 정각이 넘으면 종료
                 if now_kst.hour >= END_HOUR_KST:
                     print("오후 5시 감시 종료 시각 도달.", flush=True)
                     break
 
-                # 오후 4시 이전 세션은 57분 경과 시 종료해 다음 정각(:55) 세션에 넘김
                 if now_kst.hour < 16 and elapsed >= 57 * 60:
                     print("1시간 감시 완료. 다음 시간대 세션으로 넘깁니다.", flush=True)
                     break
 
-                # 안전장치: 단일 실행 최대 70분 제한
                 if elapsed >= 70 * 60:
                     break
 
-                wait_sec = random.uniform(CHECK_MIN_SEC, CHECK_MAX_SEC)
-                next_kst = datetime.now(KST) + timedelta(seconds=wait_sec)
-                if next_kst.hour >= END_HOUR_KST:
-                    print("다음 확인 시각이 오후 5시 이후이므로 종료합니다.", flush=True)
-                    break
-                time.sleep(wait_sec)
-        finally:
-            context.close()
-
-
-if __name__ == "__main__":
-    main()
+                wait_sec = random.uniform(CHECK
